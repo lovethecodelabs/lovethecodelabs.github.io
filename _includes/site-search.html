@@ -1,12 +1,13 @@
 {% comment %}
   Site search. The query engine is search.lovethecode.cloud (see _config.yml: search_api).
-  - Typing searches the page's sections (GET /search, semantic, no AI cost).
+  - Typing searches the page's sections (GET /search, semantic, no AI cost) when
+    search_suggest: true in _config.yml. Off by default: the modal is AI-only.
   - "Ask AI" sends the question to POST /ask and shows an answer with sources.
   - Results link to #heading ids; tabFromHash() in site.js opens the right tab and scrolls.
-  - If the API can't be reached, it falls back to a plain text search of this page.
+  - With suggestions on, if the API can't be reached it falls back to a plain text search of this page.
   Open with the header button, "/" or Ctrl/Cmd+K. Component: siteSearch in assets/js/site.js.
 {% endcomment %}
-<div class="site-search" x-data="siteSearch('{{ site.search_api | default: 'https://search.lovethecode.cloud' }}')"
+<div class="site-search" x-data="siteSearch('{{ site.search_api | default: 'https://search.lovethecode.cloud' }}', {{ site.search_suggest | default: false }})"
      x-on:keydown.window="hotkey($event)">
   <button type="button" class="search-trigger" x-on:click="show()" x-bind:aria-expanded="open" aria-haspopup="dialog"
           aria-label="Search this site">
@@ -36,7 +37,7 @@
                  x-on:input.debounce.350ms="search()"
                  x-on:keydown.arrow-down.prevent="move(1)" x-on:keydown.arrow-up.prevent="move(-1)"
                  x-on:keydown.enter.prevent="enter($event)"
-                 placeholder="Search services, projects, repos…"
+                 x-bind:placeholder="suggest ? 'Search services, projects, repos…' : 'Ask about services, projects, repos…'"
                  class="search-input min-w-0 flex-1 border-0 bg-transparent p-1 text-base text-gray-100 outline-none placeholder:text-gray-500"
                  aria-label="Search" aria-controls="site-search-results"
                  x-bind:aria-activedescendant="active >= 0 ? 'ss-r' + active : null">
@@ -84,16 +85,17 @@
             No matching sections. Try <button type="button" class="tab-link" x-on:click="ask()">asking the AI</button> instead.
           </p>
           <p x-show="!q.trim()" class="m-0 px-3 py-4 text-sm text-gray-500">
-            Type to search the site. Press <kbd>Enter</kbd> on a result to jump to it, or ask a question below.
+            <span x-show="suggest">Type to search the site. Press <kbd>Enter</kbd> on a result to jump to it, or ask a question below.</span>
+            <span x-show="!suggest">Ask a question about Love the Code and press <kbd>Enter</kbd>.</span>
           </p>
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2 border-t sm:justify-between border-edge px-4 py-2 text-xs text-gray-500">
           <span x-show="offline" class="text-yellow-500/80">Search server unreachable: showing plain-text matches from this page</span>
-          <span x-show="!offline" class="hidden sm:inline">↑↓ to move · Enter to open · Esc to close</span>
-          <button type="button" x-on:click="ask()" x-bind:disabled="q.trim().length < 3 || asking || offline"
+          <span x-show="!offline" class="hidden sm:inline" x-text="suggest ? '↑↓ to move · Enter to open · Esc to close' : 'Enter to ask · Esc to close'"></span>
+          <button type="button" x-on:click="ask()" x-bind:disabled="q.trim().length < 3 || asking || (suggest && offline)"
                   class="cursor-pointer rounded-md border border-edge bg-transparent px-3 py-1 text-xs text-hacker hover:border-hacker disabled:cursor-default disabled:opacity-40">
-            Ask AI <span class="hidden text-gray-500 sm:inline">↵ Shift+Enter</span>
+            Ask AI <span class="hidden text-gray-500 sm:inline" x-text="suggest ? '↵ Shift+Enter' : '↵ Enter'"></span>
           </button>
         </div>
         <span class="sr-only" aria-live="polite" x-text="status"></span>

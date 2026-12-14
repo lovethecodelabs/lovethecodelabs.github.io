@@ -124,7 +124,9 @@ document.addEventListener('alpine:init', () => {
   //   GET  {api}/search?q=   -> { results: [{ url, title, tab, snippet, score }] }
   //   POST {api}/ask {question} -> { answer, sources: [{ n, title, url }] }
   // If the API can't be reached, falls back to a text search of this page's sections.
-  Alpine.data('siteSearch', (api) => ({
+  // suggest=false (default): no as-you-type section results and no plain-text fallback; AI answers only.
+  Alpine.data('siteSearch', (api, suggest = false) => ({
+    suggest,
     open: false,
     q: '',
     results: [],
@@ -143,7 +145,7 @@ document.addEventListener('alpine:init', () => {
     init() {
       // Deep link: lovethecode.cloud/?search=tsml opens the search with that query
       const preset = new URLSearchParams(location.search).get('search');
-      if (preset) { this.q = preset; this.show(); this.search(); }
+      if (preset) { this.q = preset; this.show(); this.suggest ? this.search() : this.ask(); }
     },
 
     show() {
@@ -169,6 +171,11 @@ document.addEventListener('alpine:init', () => {
     },
 
     async search() {
+      if (!this.suggest) {
+        // AI-only: just clear an answer that no longer matches the typed question
+        if (this.q.trim() !== this.askedQ) { this.answer = ''; this.askError = ''; this.askSources = []; }
+        return;
+      }
       const q = this.q.trim();
       // keep the AI answer while the box still holds the question it answers
       if (q !== this.askedQ) { this.answer = ''; this.askError = ''; this.askSources = []; this.askedQ = ''; }
@@ -226,6 +233,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     enter(e) {
+      if (!this.suggest) return this.ask();
       if (e.shiftKey || (!this.results.length && this.searched)) return this.ask();
       const r = this.results[this.active] || this.results[0];
       if (r) this.go(null, r.url);
