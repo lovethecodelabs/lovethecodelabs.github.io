@@ -18,3 +18,4 @@ phone_tel: "+16268854645"
 
 # Query engine for the site search (_includes/site-search.html)
 search_api: "https://search.lovethecode.cloud"
+search_suggest: false
