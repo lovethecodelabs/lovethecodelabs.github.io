@@ -118,7 +118,176 @@ document.addEventListener('alpine:init', () => {
       setTimeout(() => (this.copied = false), 2000);
     },
   }));
+
+  // Site search: see _includes/site-search.html.
+  // api is the query engine, e.g. https://search.lovethecode.cloud
+  //   GET  {api}/search?q=   -> { results: [{ url, title, tab, snippet, score }] }
+  //   POST {api}/ask {question} -> { answer, sources: [{ n, title, url }] }
+  // If the API can't be reached, falls back to a text search of this page's sections.
+  Alpine.data('siteSearch', (api) => ({
+    open: false,
+    q: '',
+    results: [],
+    active: -1,
+    loading: false,
+    searched: false,
+    offline: false,
+    answer: '',
+    askSources: [],
+    asking: false,
+    askError: '',
+    askedQ: '',
+    status: '',
+    _ctrl: null,
+
+    init() {
+      // Deep link: lovethecode.cloud/?search=tsml opens the search with that query
+      const preset = new URLSearchParams(location.search).get('search');
+      if (preset) { this.q = preset; this.show(); this.search(); }
+    },
+
+    show() {
+      this.open = true;
+      this.$nextTick(() => { this.$refs.input.focus(); this.$refs.input.select(); });
+    },
+
+    hide() {
+      this.open = false;
+      this._ctrl?.abort();
+    },
+
+    // "/" (when not typing in a field) or Ctrl/Cmd+K toggles the search
+    hotkey(e) {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+      if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        this.open ? this.hide() : this.show();
+      } else if (e.key === '/' && !typing && !this.open) {
+        e.preventDefault();
+        this.show();
+      }
+    },
+
+    async search() {
+      const q = this.q.trim();
+      // keep the AI answer while the box still holds the question it answers
+      if (q !== this.askedQ) { this.answer = ''; this.askError = ''; this.askSources = []; this.askedQ = ''; }
+      if (q.length < 2) { this.results = []; this.active = -1; this.searched = false; return; }
+      this._ctrl?.abort();
+      const ctrl = (this._ctrl = new AbortController());
+      this.loading = true;
+      try {
+        const r = await fetch(`${api}/search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
+        if (r.status === 429) throw new Error('rate');
+        if (!r.ok) throw new Error('http ' + r.status);
+        this.results = (await r.json()).results || [];
+        this.offline = false;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+        this.results = this.localSearch(q);
+        this.offline = e.message !== 'rate';
+      } finally {
+        if (this._ctrl === ctrl) { this.loading = false; this.searched = true; }
+      }
+      this.active = this.results.length ? 0 : -1;
+      this.status = `${this.results.length} result${this.results.length === 1 ? '' : 's'}`;
+    },
+
+    async ask() {
+      const question = this.q.trim();
+      if (question.length < 3 || this.asking) return;
+      this.asking = true; this.answer = ''; this.askError = ''; this.askSources = []; this.askedQ = question;
+      this.status = 'Asking the AI…';
+      try {
+        const r = await fetch(`${api}/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'The search server returned an error.');
+        this.answer = data.answer || '';
+        // keep only sources that point to a section, de-duplicated
+        const seen = new Set();
+        this.askSources = (data.sources || []).filter((s) => !seen.has(s.url) && seen.add(s.url));
+        this.status = 'Answer ready';
+      } catch (e) {
+        this.askError = e instanceof TypeError ? "Couldn't reach the search server." : e.message;
+        this.status = this.askError;
+      } finally {
+        this.asking = false;
+      }
+    },
+
+    move(step) {
+      if (!this.results.length) return;
+      this.active = (this.active + step + this.results.length) % this.results.length;
+      document.getElementById('ss-r' + this.active)?.scrollIntoView({ block: 'nearest' });
+    },
+
+    enter(e) {
+      if (e.shiftKey || (!this.results.length && this.searched)) return this.ask();
+      const r = this.results[this.active] || this.results[0];
+      if (r) this.go(null, r.url);
+    },
+
+    // Same-page links: set the hash so tabFromHash() opens the tab and scrolls.
+    // Links to other pages of the site navigate normally.
+    go(event, url) {
+      let u;
+      try { u = new URL(url, location.href); } catch { return; }
+      const sameSite = u.origin === location.origin || u.hostname === 'lovethecode.cloud';
+      if (!sameSite) return; // external: let the link open as usual
+      event?.preventDefault();
+      if (u.pathname !== location.pathname) { location.href = u.pathname + u.search + u.hash; return; }
+      this.hide();
+      const id = decodeURIComponent(u.hash.slice(1));
+      // Wait for the modal to close and hand focus back (which can scroll the
+      // page to the header button) before jumping to the section.
+      setTimeout(() => {
+        if (!id) { window.scrollTo({ top: 0 }); return; }
+        if (location.hash === u.hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
+        else location.hash = u.hash;
+        setTimeout(() => {
+          const el = document.getElementById(id);
+          el?.scrollIntoView({ block: 'start' });
+          flash(el);
+        }, 80);
+      }, 220);
+    },
+
+    // Fallback: plain-text match over this page's h1–h3 sections
+    localSearch(q) {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const root = document.getElementById('main_content') || document.body;
+      const heads = [...root.querySelectorAll('h1[id], h2[id], h3[id]')];
+      const out = [];
+      heads.forEach((h) => {
+        // text from the heading up to the next heading at any level 1–3
+        let text = '', el = h.nextElementSibling;
+        while (el && !/^H[1-3]$/.test(el.tagName) && text.length < 2000) { text += ' ' + el.textContent; el = el.nextElementSibling; }
+        const title = h.textContent.trim();
+        const hay = (title + ' ' + text).toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return;
+        const score = words.reduce((s, w) => s + (title.toLowerCase().includes(w) ? 3 : 1), 0);
+        const panel = h.closest('[data-tab]');
+        const tab = panel ? (document.getElementById(panel.getAttribute('aria-labelledby'))?.textContent.trim() || panel.dataset.tab) : '';
+        const clean = text.replace(/\s+/g, ' ').trim();
+        out.push({ url: '#' + h.id, title, tab, snippet: clean.length > 200 ? clean.slice(0, 200) + '…' : clean, score });
+      });
+      return out.sort((a, b) => b.score - a.score).slice(0, 8);
+    },
+  }));
 });
+
+// Briefly highlight a section that search jumped to (styles: .search-hit in style.scss)
+function flash(el) {
+  if (!el) return;
+  el.classList.remove('search-hit');
+  void el.offsetWidth; // restart the animation
+  el.classList.add('search-hit');
+  setTimeout(() => el.classList.remove('search-hit'), 2200);
+}
 
 // Horizontal scroll frames for tables.
 // Wraps every table in the page content in <div class="table-scroll">, so wide

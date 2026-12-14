@@ -15,3 +15,6 @@ exclude:
 # Phone number shown next to "View on GitHub" (see _layouts/default.html)
 phone: "626-885-4645"
 phone_tel: "+16268854645"
+
+# Query engine for the site search (_includes/site-search.html)
+search_api: "https://search.lovethecode.cloud"

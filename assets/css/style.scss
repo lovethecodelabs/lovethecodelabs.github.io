@@ -358,3 +358,53 @@ hr {
   outline: 1px dashed $neon;
   outline-offset: 4px;
 }
+// ---------------------------------------------------------------------------
+// Site search (see _includes/site-search.html and siteSearch in assets/js/site.js)
+// ---------------------------------------------------------------------------
+.search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-family: Monaco, "Bitstream Vera Sans Mono", "Lucida Console", Terminal, monospace;
+  font-size: 14px;
+  color: #999;
+  background: #1b1b1b;
+  border: 1px dashed #333;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+
+  &:hover, &:focus-visible { color: $neon; border-color: $neon; outline: none; }
+
+  kbd {
+    padding: 0 5px;
+    font: inherit;
+    font-size: 11px;
+    color: #777;
+    border: 1px solid #333;
+    border-radius: 3px;
+  }
+}
+
+// The theme styles every input; keep the search box plain inside the dialog
+input.search-input,
+input.search-input:focus {
+  font-family: Monaco, "Bitstream Vera Sans Mono", "Lucida Console", Terminal, monospace;
+  box-shadow: none;
+  max-width: none;
+  margin: 0;
+}
+
+// Highlight for the section a result jumped to
+.search-hit {
+  animation: search-hit 2.2s ease-out;
+  border-radius: 4px;
+}
+@keyframes search-hit {
+  0%, 30% { background: rgba($neon, 0.18); box-shadow: 0 0 0 6px rgba($neon, 0.18); }
+  100%    { background: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-hit { animation: none; outline: 1px dashed $neon; outline-offset: 4px; }
+}

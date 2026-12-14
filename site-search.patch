@@ -1,0 +1,386 @@
+diff --git a/_config.yml b/_config.yml
+index 29c3888..02d5a6c 100644
+--- a/_config.yml
++++ b/_config.yml
+@@ -14,4 +14,7 @@ exclude:
+ 
+ # Phone number shown next to "View on GitHub" (see _layouts/default.html)
+ phone: "626-885-4645"
+-phone_tel: "+16268854645"
+\ No newline at end of file
++phone_tel: "+16268854645"
++
++# Query engine for the site search (_includes/site-search.html)
++search_api: "https://search.lovethecode.cloud"
+diff --git a/_includes/site-search.html b/_includes/site-search.html
+new file mode 100644
+index 0000000..6f87795
+--- /dev/null
++++ b/_includes/site-search.html
+@@ -0,0 +1,103 @@
++{% comment %}
++  Site search. The query engine is search.lovethecode.cloud (see _config.yml: search_api).
++  - Typing searches the page's sections (GET /search, semantic, no AI cost).
++  - "Ask AI" sends the question to POST /ask and shows an answer with sources.
++  - Results link to #heading ids; tabFromHash() in site.js opens the right tab and scrolls.
++  - If the API can't be reached, it falls back to a plain text search of this page.
++  Open with the header button, "/" or Ctrl/Cmd+K. Component: siteSearch in assets/js/site.js.
++{% endcomment %}
++<div class="site-search" x-data="siteSearch('{{ site.search_api | default: 'https://search.lovethecode.cloud' }}')"
++     x-on:keydown.window="hotkey($event)">
++  <button type="button" class="search-trigger" x-on:click="show()" x-bind:aria-expanded="open" aria-haspopup="dialog"
++          aria-label="Search this site">
++    <span aria-hidden="true">⌕</span> <span>Search</span> <kbd aria-hidden="true">/</kbd>
++  </button>
++
++  <template x-teleport="body">
++    <div x-show.important="open" x-cloak
++         x-trap.inert.noscroll="open"
++         x-on:keydown.escape.window="hide()"
++         class="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[10vh] font-mono [&_button]:font-[inherit]"
++         role="dialog" aria-modal="true" aria-label="Search lovethecode.cloud">
++      <div x-show="open"
++           x-transition:enter="transition-opacity duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
++           x-transition:leave="transition-opacity duration-150" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
++           x-on:click="hide()"
++           class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
++
++      <div x-show="open"
++           x-transition:enter="transition duration-200 ease-out" x-transition:enter-start="opacity-0 scale-95 -translate-y-2" x-transition:enter-end="opacity-100 scale-100 translate-y-0"
++           x-transition:leave="transition duration-150 ease-in" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
++           class="relative flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl shadow-black/60">
++
++        <form class="flex items-center gap-2 border-b border-edge px-4 py-3" x-on:submit.prevent="ask()">
++          <span class="text-xl text-hacker" aria-hidden="true">$</span>
++          <input x-ref="input" x-model="q" type="text" autocomplete="off" spellcheck="false" maxlength="200"
++                 x-on:input.debounce.350ms="search()"
++                 x-on:keydown.arrow-down.prevent="move(1)" x-on:keydown.arrow-up.prevent="move(-1)"
++                 x-on:keydown.enter.prevent="enter($event)"
++                 placeholder="Search services, projects, repos…"
++                 class="search-input min-w-0 flex-1 border-0 bg-transparent p-1 text-base text-gray-100 outline-none placeholder:text-gray-500"
++                 aria-label="Search" aria-controls="site-search-results"
++                 x-bind:aria-activedescendant="active >= 0 ? 'ss-r' + active : null">
++          <span x-show="loading" class="text-xs text-gray-500" aria-hidden="true">…</span>
++          <button type="button" x-on:click="hide()" aria-label="Close"
++                  class="cursor-pointer rounded-md border border-edge bg-transparent px-2 py-1 text-xs text-gray-400 hover:text-white">esc</button>
++        </form>
++
++        <div class="overflow-y-auto px-2 py-2" id="site-search-results">
++          <!-- AI answer -->
++          <template x-if="answer || asking || askError">
++            <div class="mx-2 mb-3 rounded-lg border border-edge bg-black/40 p-4">
++              <div class="mb-2 text-xs uppercase tracking-widest text-hacker">AI answer</div>
++              <p x-show="asking" class="m-0 text-sm text-gray-400">Thinking…</p>
++              <p x-show="askError" class="m-0 text-sm text-red-400" x-text="askError"></p>
++              <p x-show="answer" class="m-0 whitespace-pre-wrap text-sm leading-relaxed text-gray-200" x-text="answer"></p>
++              <div x-show="answer && askSources.length" class="mt-3 flex flex-wrap gap-2">
++                <template x-for="s in askSources" x-bind:key="s.n">
++                  <a x-bind:href="s.url" x-on:click="go($event, s.url)"
++                     class="rounded border border-edge px-2 py-1 text-xs text-gray-300 no-underline hover:border-hacker hover:text-hacker"
++                     x-text="'[' + s.n + '] ' + s.title"></a>
++                </template>
++              </div>
++            </div>
++          </template>
++
++          <!-- Section results -->
++          <ul class="m-0 list-none p-0" role="listbox" aria-label="Results" x-show="results.length">
++            <template x-for="(r, i) in results" x-bind:key="r.url">
++              <li role="option" x-bind:id="'ss-r' + i" x-bind:aria-selected="active === i" class="m-0 p-0 before:hidden">
++                <a x-bind:href="r.url" x-on:click="go($event, r.url)" x-on:mousemove="active = i"
++                   class="block rounded-lg px-3 py-2 no-underline"
++                   x-bind:class="active === i ? 'bg-black/50 outline outline-1 outline-hacker' : ''">
++                  <div class="flex items-baseline gap-2">
++                    <span x-show="r.tab" class="shrink-0 rounded border border-edge px-1.5 text-[11px] uppercase tracking-wider text-gray-400" x-text="r.tab"></span>
++                    <span class="truncate text-hacker" x-text="r.title"></span>
++                  </div>
++                  <div x-show="r.snippet" class="mt-1 line-clamp-2 text-xs text-gray-400" x-text="r.snippet"></div>
++                </a>
++              </li>
++            </template>
++          </ul>
++
++          <p x-show="q.trim().length >= 2 && !loading && searched && !results.length" class="m-0 px-3 py-4 text-sm text-gray-400">
++            No matching sections. Try <button type="button" class="tab-link" x-on:click="ask()">asking the AI</button> instead.
++          </p>
++          <p x-show="!q.trim()" class="m-0 px-3 py-4 text-sm text-gray-500">
++            Type to search the site. Press <kbd>Enter</kbd> on a result to jump to it, or ask a question below.
++          </p>
++        </div>
++
++        <div class="flex flex-wrap items-center justify-end gap-2 border-t sm:justify-between border-edge px-4 py-2 text-xs text-gray-500">
++          <span x-show="offline" class="text-yellow-500/80">Search server unreachable: showing plain-text matches from this page</span>
++          <span x-show="!offline" class="hidden sm:inline">↑↓ to move · Enter to open · Esc to close</span>
++          <button type="button" x-on:click="ask()" x-bind:disabled="q.trim().length < 3 || asking || offline"
++                  class="cursor-pointer rounded-md border border-edge bg-transparent px-3 py-1 text-xs text-hacker hover:border-hacker disabled:cursor-default disabled:opacity-40">
++            Ask AI <span class="hidden text-gray-500 sm:inline">↵ Shift+Enter</span>
++          </button>
++        </div>
++        <span class="sr-only" aria-live="polite" x-text="status"></span>
++      </div>
++    </div>
++  </template>
++</div>
+diff --git a/_layouts/default.html b/_layouts/default.html
+index 3b6eac3..c103477 100644
+--- a/_layouts/default.html
++++ b/_layouts/default.html
+@@ -1,6 +1,6 @@
+ {% comment %}
+   Copy of the Hacker theme's _layouts/default.html (pages-themes/hacker v0.2.0),
+-  with a phone link added next to "View on GitHub". Set the number in _config.yml
++  with a phone link and the site search button added next to "View on GitHub". Set the number in _config.yml
+   (phone / phone_tel). Everything else still comes from the remote theme.
+ {% endcomment %}
+ <!DOCTYPE html>
+@@ -30,6 +30,7 @@
+             <a href="{{ site.github.tar_url }}" class="btn">Download as .tar.gz</a>
+           {% endif %}
+           <a href="{{ site.github.repository_url }}" class="btn btn-github"><span class="icon"></span>View on GitHub</a>
++          {% include site-search.html %}
+           {% if site.phone %}
+           <a href="tel:{{ site.phone_tel }}" class="header-phone" aria-label="Call {{ site.phone }}">
+             <span>{{ site.phone }}</span>
+diff --git a/assets/css/style.scss b/assets/css/style.scss
+index e0aaa91..5185e7c 100644
+--- a/assets/css/style.scss
++++ b/assets/css/style.scss
+@@ -357,4 +357,54 @@ hr {
+ .header-phone:focus-visible {
+   outline: 1px dashed $neon;
+   outline-offset: 4px;
+-}
+\ No newline at end of file
++}
++// ---------------------------------------------------------------------------
++// Site search (see _includes/site-search.html and siteSearch in assets/js/site.js)
++// ---------------------------------------------------------------------------
++.search-trigger {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 6px 12px;
++  font-family: Monaco, "Bitstream Vera Sans Mono", "Lucida Console", Terminal, monospace;
++  font-size: 14px;
++  color: #999;
++  background: #1b1b1b;
++  border: 1px dashed #333;
++  border-radius: 4px;
++  cursor: pointer;
++  transition: color 0.15s ease, border-color 0.15s ease;
++
++  &:hover, &:focus-visible { color: $neon; border-color: $neon; outline: none; }
++
++  kbd {
++    padding: 0 5px;
++    font: inherit;
++    font-size: 11px;
++    color: #777;
++    border: 1px solid #333;
++    border-radius: 3px;
++  }
++}
++
++// The theme styles every input; keep the search box plain inside the dialog
++input.search-input,
++input.search-input:focus {
++  font-family: Monaco, "Bitstream Vera Sans Mono", "Lucida Console", Terminal, monospace;
++  box-shadow: none;
++  max-width: none;
++  margin: 0;
++}
++
++// Highlight for the section a result jumped to
++.search-hit {
++  animation: search-hit 2.2s ease-out;
++  border-radius: 4px;
++}
++@keyframes search-hit {
++  0%, 30% { background: rgba($neon, 0.18); box-shadow: 0 0 0 6px rgba($neon, 0.18); }
++  100%    { background: transparent; box-shadow: 0 0 0 6px transparent; }
++}
++@media (prefers-reduced-motion: reduce) {
++  .search-hit { animation: none; outline: 1px dashed $neon; outline-offset: 4px; }
++}
+diff --git a/assets/js/site.js b/assets/js/site.js
+index 233e487..d9e6881 100644
+--- a/assets/js/site.js
++++ b/assets/js/site.js
+@@ -118,8 +118,177 @@ document.addEventListener('alpine:init', () => {
+       setTimeout(() => (this.copied = false), 2000);
+     },
+   }));
++
++  // Site search: see _includes/site-search.html.
++  // api is the query engine, e.g. https://search.lovethecode.cloud
++  //   GET  {api}/search?q=   -> { results: [{ url, title, tab, snippet, score }] }
++  //   POST {api}/ask {question} -> { answer, sources: [{ n, title, url }] }
++  // If the API can't be reached, falls back to a text search of this page's sections.
++  Alpine.data('siteSearch', (api) => ({
++    open: false,
++    q: '',
++    results: [],
++    active: -1,
++    loading: false,
++    searched: false,
++    offline: false,
++    answer: '',
++    askSources: [],
++    asking: false,
++    askError: '',
++    askedQ: '',
++    status: '',
++    _ctrl: null,
++
++    init() {
++      // Deep link: lovethecode.cloud/?search=tsml opens the search with that query
++      const preset = new URLSearchParams(location.search).get('search');
++      if (preset) { this.q = preset; this.show(); this.search(); }
++    },
++
++    show() {
++      this.open = true;
++      this.$nextTick(() => { this.$refs.input.focus(); this.$refs.input.select(); });
++    },
++
++    hide() {
++      this.open = false;
++      this._ctrl?.abort();
++    },
++
++    // "/" (when not typing in a field) or Ctrl/Cmd+K toggles the search
++    hotkey(e) {
++      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
++      if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) {
++        e.preventDefault();
++        this.open ? this.hide() : this.show();
++      } else if (e.key === '/' && !typing && !this.open) {
++        e.preventDefault();
++        this.show();
++      }
++    },
++
++    async search() {
++      const q = this.q.trim();
++      // keep the AI answer while the box still holds the question it answers
++      if (q !== this.askedQ) { this.answer = ''; this.askError = ''; this.askSources = []; this.askedQ = ''; }
++      if (q.length < 2) { this.results = []; this.active = -1; this.searched = false; return; }
++      this._ctrl?.abort();
++      const ctrl = (this._ctrl = new AbortController());
++      this.loading = true;
++      try {
++        const r = await fetch(`${api}/search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
++        if (r.status === 429) throw new Error('rate');
++        if (!r.ok) throw new Error('http ' + r.status);
++        this.results = (await r.json()).results || [];
++        this.offline = false;
++      } catch (e) {
++        if (e.name === 'AbortError') return;
++        this.results = this.localSearch(q);
++        this.offline = e.message !== 'rate';
++      } finally {
++        if (this._ctrl === ctrl) { this.loading = false; this.searched = true; }
++      }
++      this.active = this.results.length ? 0 : -1;
++      this.status = `${this.results.length} result${this.results.length === 1 ? '' : 's'}`;
++    },
++
++    async ask() {
++      const question = this.q.trim();
++      if (question.length < 3 || this.asking) return;
++      this.asking = true; this.answer = ''; this.askError = ''; this.askSources = []; this.askedQ = question;
++      this.status = 'Asking the AI…';
++      try {
++        const r = await fetch(`${api}/ask`, {
++          method: 'POST',
++          headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({ question }),
++        });
++        const data = await r.json().catch(() => ({}));
++        if (!r.ok) throw new Error(data.error || 'The search server returned an error.');
++        this.answer = data.answer || '';
++        // keep only sources that point to a section, de-duplicated
++        const seen = new Set();
++        this.askSources = (data.sources || []).filter((s) => !seen.has(s.url) && seen.add(s.url));
++        this.status = 'Answer ready';
++      } catch (e) {
++        this.askError = e instanceof TypeError ? "Couldn't reach the search server." : e.message;
++        this.status = this.askError;
++      } finally {
++        this.asking = false;
++      }
++    },
++
++    move(step) {
++      if (!this.results.length) return;
++      this.active = (this.active + step + this.results.length) % this.results.length;
++      document.getElementById('ss-r' + this.active)?.scrollIntoView({ block: 'nearest' });
++    },
++
++    enter(e) {
++      if (e.shiftKey || (!this.results.length && this.searched)) return this.ask();
++      const r = this.results[this.active] || this.results[0];
++      if (r) this.go(null, r.url);
++    },
++
++    // Same-page links: set the hash so tabFromHash() opens the tab and scrolls.
++    // Links to other pages of the site navigate normally.
++    go(event, url) {
++      let u;
++      try { u = new URL(url, location.href); } catch { return; }
++      const sameSite = u.origin === location.origin || u.hostname === 'lovethecode.cloud';
++      if (!sameSite) return; // external: let the link open as usual
++      event?.preventDefault();
++      if (u.pathname !== location.pathname) { location.href = u.pathname + u.search + u.hash; return; }
++      this.hide();
++      const id = decodeURIComponent(u.hash.slice(1));
++      // Wait for the modal to close and hand focus back (which can scroll the
++      // page to the header button) before jumping to the section.
++      setTimeout(() => {
++        if (!id) { window.scrollTo({ top: 0 }); return; }
++        if (location.hash === u.hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
++        else location.hash = u.hash;
++        setTimeout(() => {
++          const el = document.getElementById(id);
++          el?.scrollIntoView({ block: 'start' });
++          flash(el);
++        }, 80);
++      }, 220);
++    },
++
++    // Fallback: plain-text match over this page's h1–h3 sections
++    localSearch(q) {
++      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
++      const root = document.getElementById('main_content') || document.body;
++      const heads = [...root.querySelectorAll('h1[id], h2[id], h3[id]')];
++      const out = [];
++      heads.forEach((h) => {
++        // text from the heading up to the next heading at any level 1–3
++        let text = '', el = h.nextElementSibling;
++        while (el && !/^H[1-3]$/.test(el.tagName) && text.length < 2000) { text += ' ' + el.textContent; el = el.nextElementSibling; }
++        const title = h.textContent.trim();
++        const hay = (title + ' ' + text).toLowerCase();
++        if (!words.every((w) => hay.includes(w))) return;
++        const score = words.reduce((s, w) => s + (title.toLowerCase().includes(w) ? 3 : 1), 0);
++        const panel = h.closest('[data-tab]');
++        const tab = panel ? (document.getElementById(panel.getAttribute('aria-labelledby'))?.textContent.trim() || panel.dataset.tab) : '';
++        const clean = text.replace(/\s+/g, ' ').trim();
++        out.push({ url: '#' + h.id, title, tab, snippet: clean.length > 200 ? clean.slice(0, 200) + '…' : clean, score });
++      });
++      return out.sort((a, b) => b.score - a.score).slice(0, 8);
++    },
++  }));
+ });
+ 
++// Briefly highlight a section that search jumped to (styles: .search-hit in style.scss)
++function flash(el) {
++  if (!el) return;
++  el.classList.remove('search-hit');
++  void el.offsetWidth; // restart the animation
++  el.classList.add('search-hit');
++  setTimeout(() => el.classList.remove('search-hit'), 2200);
++}
++
+ // Horizontal scroll frames for tables.
+ // Wraps every table in the page content in <div class="table-scroll">, so wide
+ // tables scroll sideways on small screens instead of overflowing the viewport.

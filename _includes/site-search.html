@@ -1,0 +1,103 @@
+{% comment %}
+  Site search. The query engine is search.lovethecode.cloud (see _config.yml: search_api).
+  - Typing searches the page's sections (GET /search, semantic, no AI cost).
+  - "Ask AI" sends the question to POST /ask and shows an answer with sources.
+  - Results link to #heading ids; tabFromHash() in site.js opens the right tab and scrolls.
+  - If the API can't be reached, it falls back to a plain text search of this page.
+  Open with the header button, "/" or Ctrl/Cmd+K. Component: siteSearch in assets/js/site.js.
+{% endcomment %}
+<div class="site-search" x-data="siteSearch('{{ site.search_api | default: 'https://search.lovethecode.cloud' }}')"
+     x-on:keydown.window="hotkey($event)">
+  <button type="button" class="search-trigger" x-on:click="show()" x-bind:aria-expanded="open" aria-haspopup="dialog"
+          aria-label="Search this site">
+    <span aria-hidden="true">⌕</span> <span>Search</span> <kbd aria-hidden="true">/</kbd>
+  </button>
+
+  <template x-teleport="body">
+    <div x-show.important="open" x-cloak
+         x-trap.inert.noscroll="open"
+         x-on:keydown.escape.window="hide()"
+         class="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[10vh] font-mono [&_button]:font-[inherit]"
+         role="dialog" aria-modal="true" aria-label="Search lovethecode.cloud">
+      <div x-show="open"
+           x-transition:enter="transition-opacity duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+           x-transition:leave="transition-opacity duration-150" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
+           x-on:click="hide()"
+           class="absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
+
+      <div x-show="open"
+           x-transition:enter="transition duration-200 ease-out" x-transition:enter-start="opacity-0 scale-95 -translate-y-2" x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+           x-transition:leave="transition duration-150 ease-in" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
+           class="relative flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl shadow-black/60">
+
+        <form class="flex items-center gap-2 border-b border-edge px-4 py-3" x-on:submit.prevent="ask()">
+          <span class="text-xl text-hacker" aria-hidden="true">$</span>
+          <input x-ref="input" x-model="q" type="text" autocomplete="off" spellcheck="false" maxlength="200"
+                 x-on:input.debounce.350ms="search()"
+                 x-on:keydown.arrow-down.prevent="move(1)" x-on:keydown.arrow-up.prevent="move(-1)"
+                 x-on:keydown.enter.prevent="enter($event)"
+                 placeholder="Search services, projects, repos…"
+                 class="search-input min-w-0 flex-1 border-0 bg-transparent p-1 text-base text-gray-100 outline-none placeholder:text-gray-500"
+                 aria-label="Search" aria-controls="site-search-results"
+                 x-bind:aria-activedescendant="active >= 0 ? 'ss-r' + active : null">
+          <span x-show="loading" class="text-xs text-gray-500" aria-hidden="true">…</span>
+          <button type="button" x-on:click="hide()" aria-label="Close"
+                  class="cursor-pointer rounded-md border border-edge bg-transparent px-2 py-1 text-xs text-gray-400 hover:text-white">esc</button>
+        </form>
+
+        <div class="overflow-y-auto px-2 py-2" id="site-search-results">
+          <!-- AI answer -->
+          <template x-if="answer || asking || askError">
+            <div class="mx-2 mb-3 rounded-lg border border-edge bg-black/40 p-4">
+              <div class="mb-2 text-xs uppercase tracking-widest text-hacker">AI answer</div>
+              <p x-show="asking" class="m-0 text-sm text-gray-400">Thinking…</p>
+              <p x-show="askError" class="m-0 text-sm text-red-400" x-text="askError"></p>
+              <p x-show="answer" class="m-0 whitespace-pre-wrap text-sm leading-relaxed text-gray-200" x-text="answer"></p>
+              <div x-show="answer && askSources.length" class="mt-3 flex flex-wrap gap-2">
+                <template x-for="s in askSources" x-bind:key="s.n">
+                  <a x-bind:href="s.url" x-on:click="go($event, s.url)"
+                     class="rounded border border-edge px-2 py-1 text-xs text-gray-300 no-underline hover:border-hacker hover:text-hacker"
+                     x-text="'[' + s.n + '] ' + s.title"></a>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- Section results -->
+          <ul class="m-0 list-none p-0" role="listbox" aria-label="Results" x-show="results.length">
+            <template x-for="(r, i) in results" x-bind:key="r.url">
+              <li role="option" x-bind:id="'ss-r' + i" x-bind:aria-selected="active === i" class="m-0 p-0 before:hidden">
+                <a x-bind:href="r.url" x-on:click="go($event, r.url)" x-on:mousemove="active = i"
+                   class="block rounded-lg px-3 py-2 no-underline"
+                   x-bind:class="active === i ? 'bg-black/50 outline outline-1 outline-hacker' : ''">
+                  <div class="flex items-baseline gap-2">
+                    <span x-show="r.tab" class="shrink-0 rounded border border-edge px-1.5 text-[11px] uppercase tracking-wider text-gray-400" x-text="r.tab"></span>
+                    <span class="truncate text-hacker" x-text="r.title"></span>
+                  </div>
+                  <div x-show="r.snippet" class="mt-1 line-clamp-2 text-xs text-gray-400" x-text="r.snippet"></div>
+                </a>
+              </li>
+            </template>
+          </ul>
+
+          <p x-show="q.trim().length >= 2 && !loading && searched && !results.length" class="m-0 px-3 py-4 text-sm text-gray-400">
+            No matching sections. Try <button type="button" class="tab-link" x-on:click="ask()">asking the AI</button> instead.
+          </p>
+          <p x-show="!q.trim()" class="m-0 px-3 py-4 text-sm text-gray-500">
+            Type to search the site. Press <kbd>Enter</kbd> on a result to jump to it, or ask a question below.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t sm:justify-between border-edge px-4 py-2 text-xs text-gray-500">
+          <span x-show="offline" class="text-yellow-500/80">Search server unreachable: showing plain-text matches from this page</span>
+          <span x-show="!offline" class="hidden sm:inline">↑↓ to move · Enter to open · Esc to close</span>
+          <button type="button" x-on:click="ask()" x-bind:disabled="q.trim().length < 3 || asking || offline"
+                  class="cursor-pointer rounded-md border border-edge bg-transparent px-3 py-1 text-xs text-hacker hover:border-hacker disabled:cursor-default disabled:opacity-40">
+            Ask AI <span class="hidden text-gray-500 sm:inline">↵ Shift+Enter</span>
+          </button>
+        </div>
+        <span class="sr-only" aria-live="polite" x-text="status"></span>
+      </div>
+    </div>
+  </template>
+</div>
